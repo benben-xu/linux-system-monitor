@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>系统监控平台 | System Monitor</title>
+<link rel="stylesheet" href="css/style.css">
+<script src="lib/chart.umd.min.js"></script>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span class="logo">▚</span>
+    <h1>系统监控平台</h1>
+    <span class="sub">psutil + vmstat/iostat · 跨平台（Windows / Linux）</span>
+  </div>
+  <div class="sys-badges" id="sysBadges"></div>
+</header>
+
+<nav>
+  <button class="tab active" data-tab="dashboard">📊 实时监控</button>
+  <button class="tab" data-tab="processes">⚙️ 进程分析</button>
+  <button class="tab" data-tab="compare">🔬 对比分析</button>
+  <button class="tab" data-tab="security">🛡️ 安全检测</button>
+  <span class="clock" id="clock"></span>
+</nav>
+
+<!-- ================= 实时监控 ================= -->
+<section id="dashboard" class="panel active">
+  <div class="grid4">
+    <div class="card kpi" id="kpiCpu"><div class="kpi-label">CPU 使用率</div><div class="kpi-value">--%</div><div class="bar"><i></i></div></div>
+    <div class="card kpi" id="kpiMem"><div class="kpi-label">内存使用率</div><div class="kpi-value">--%</div><div class="bar"><i></i></div></div>
+    <div class="card kpi" id="kpiDisk"><div class="kpi-label">磁盘最大占用</div><div class="kpi-value">--%</div><div class="bar"><i></i></div></div>
+    <div class="card kpi" id="kpiNet"><div class="kpi-label">网络 ↓ / ↑</div><div class="kpi-value small">-- / --</div><div class="hint" id="kpiConn">连接: --</div></div>
+  </div>
+
+  <div class="grid2">
+    <div class="card"><h3>CPU 使用率趋势（总 &amp; 各核心）</h3><canvas id="chartCpu"></canvas></div>
+    <div class="card"><h3>内存 / Swap 使用趋势</h3><canvas id="chartMem"></canvas></div>
+    <div class="card"><h3>网络速率（KB/s）</h3><canvas id="chartNet"></canvas></div>
+    <div class="card">
+      <h3>磁盘分区占用 &amp; 累计 IO</h3>
+      <canvas id="chartDisk"></canvas>
+      <div id="diskIo" class="io-line"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>CPU 负载均值 / 频率 / 上下文切换</h3>
+    <div class="stat-row" id="cpuExtra"></div>
+  </div>
+</section>
+
+<!-- ================= 进程分析 ================= -->
+<section id="processes" class="panel">
+  <div class="card">
+    <div class="toolbar">
+      <h3>进程列表（Top 15）</h3>
+      <span>
+        <button class="btn sort active" data-sort="cpu">按 CPU 排序</button>
+        <button class="btn sort" data-sort="mem">按内存排序</button>
+        <span class="hint" id="procTotal"></span>
+      </span>
+    </div>
+    <table class="tbl" id="procTable">
+      <thead><tr><th>PID</th><th>名称</th><th>用户</th><th>CPU%</th><th>内存%</th><th>状态</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+  <div class="grid2">
+    <div class="card"><h3>Top 进程 CPU 占用</h3><canvas id="chartProcCpu"></canvas></div>
+    <div class="card"><h3>Top 进程内存占用</h3><canvas id="chartProcMem"></canvas></div>
+  </div>
+</section>
+
+<!-- ================= 对比分析 ================= -->
+<section id="compare" class="panel">
+  <div class="card">
+    <div class="toolbar">
+      <h3>vmstat / iostat 与 psutil 对比分析</h3>
+      <button class="btn primary" id="btnCompare">立即采样对比</button>
+    </div>
+    <div class="hint" id="cmpAvail"></div>
+  </div>
+  <div class="grid2">
+    <div class="card"><h3>工具 vs psutil 指标对比</h3><canvas id="chartCompare"></canvas></div>
+    <div class="card">
+      <h3>逐项对比数据</h3>
+      <table class="tbl" id="cmpTable">
+        <thead><tr><th>指标</th><th>监控工具</th><th>psutil</th><th>差值</th><th>说明</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
+  <div class="grid2">
+    <div class="card"><h3>vmstat 原始数据</h3><pre id="vmstatRaw" class="raw">（Linux 专属，Windows 平台显示提示）</pre></div>
+    <div class="card"><h3>iostat 原始数据</h3><pre id="iostatRaw" class="raw">（Linux 专属，Windows 平台显示提示）</pre></div>
+  </div>
+  <div class="card"><h3>对比分析结论</h3><ul class="analysis" id="cmpAnalysis"></ul></div>
+</section>
+
+<!-- ================= 安全检测 ================= -->
+<section id="security" class="panel">
+  <div class="grid2">
+    <div class="card score-card">
+      <h3>安全评分</h3>
+      <div class="score-wrap">
+        <canvas id="chartScore"></canvas>
+        <div class="score-num" id="scoreNum">--</div>
+      </div>
+      <div class="score-level" id="scoreLevel"></div>
+      <div class="legend-line" id="scoreCounts"></div>
+    </div>
+    <div class="card"><h3>检查项状态分布</h3><div class="donut-wrap"><canvas id="chartSecDist"></canvas></div></div>
+  </div>
+  <div class="card">
+    <div class="toolbar">
+      <h3>安全检查明细</h3>
+      <button class="btn primary" id="btnSec">重新检测</button>
+    </div>
+    <div id="secList"></div>
+  </div>
+</section>
+
+<footer>
+  系统监控平台 · Python (Flask + psutil) + vmstat/iostat · 支持 Windows 与 Linux · <span id="footPlatform"></span>
+</footer>
+
+<script src="js/app.js?v=1.1"></script>
+</body>
+</html>

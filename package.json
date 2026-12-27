@@ -1,0 +1,10 @@
+{
+  "name": "linux-system-monitor",
+  "private": true,
+  "scripts": {
+    "postinstall": "node scripts/prepare-assets.js"
+  },
+  "dependencies": {
+    "chart.js": "4.4.7"
+  }
+}
