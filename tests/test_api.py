@@ -1,7 +1,7 @@
 import pathlib
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "backend"))
 from app import app
@@ -19,16 +19,22 @@ class ApiTest(unittest.TestCase):
             self.assertEqual(self.client.get("/api/system").json["data"]["hostname"], "demo-host")
 
     def test_metrics(self):
-        with patch("app.pc.get_all_metrics", return_value={"cpu": {"percent": 12.5}}):
+        monitor = Mock()
+        monitor.latest = {"metrics": {"cpu": {"percent": 12.5}}, "sampled_at": "2026-01-01T00:00:00+00:00"}
+        monitor.sample_error = False
+        with patch.dict(app.extensions, {"monitor": monitor}):
             self.assertEqual(self.client.get("/api/metrics").json["data"]["cpu"]["percent"], 12.5)
+        with patch.dict(app.extensions, {"monitor": None}):
+            self.assertEqual(self.client.get("/api/metrics").status_code, 503)
 
     def test_process_params(self):
         with patch("app.pc.get_processes", return_value={"total": 0, "list": []}) as collect:
-            self.assertEqual(self.client.get("/api/processes?sort=mem&limit=999").status_code, 200)
+            self.assertEqual(self.client.get("/api/processes?sort=mem&limit=50").status_code, 200)
             collect.assert_called_with("mem", 50)
-            self.assertEqual(self.client.get("/api/processes?limit=bad").status_code, 200)
+            self.assertEqual(self.client.get("/api/processes").status_code, 200)
             collect.assert_called_with("cpu", 15)
-        self.assertEqual(self.client.get("/api/processes?sort=bogus").status_code, 400)
+            for query in ("limit=999", "limit=bad", "sort=bogus"):
+                self.assertEqual(self.client.get("/api/processes?" + query).status_code, 400)
 
     def test_security(self):
         with patch("app.sc.run_all_checks", return_value={"score": 75, "checks": []}):

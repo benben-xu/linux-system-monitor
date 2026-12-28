@@ -3,6 +3,7 @@
 import platform
 import socket
 import datetime
+import time
 import psutil
 
 
@@ -73,22 +74,23 @@ def _cpu_percent_cached():
     cpu_percent 都会重置基线，导致监控页采样窗口过短、读数趋近 0。
     这里自行维护差分基线，采样间隔不足 0.5 秒时返回上次缓存值。
     """
+    now = time.monotonic()
     t = psutil.cpu_times()
     idle = t.idle + getattr(t, "iowait", 0.0)
     total = float(sum(t))
     global _cpu_prev
     if _cpu_prev["time"] is not None:
-        dt = (datetime.datetime.now() - _cpu_prev["time"]).total_seconds()
+        dt = now - _cpu_prev["time"]
         dtotal = total - _cpu_prev["total"]
         if dt >= 0.5 and dtotal > 0:
             didle = idle - _cpu_prev["idle"]
             pct = (1.0 - didle / dtotal) * 100.0
             _cpu_prev["percent"] = max(0.0, min(100.0, pct))
-            _cpu_prev["time"] = datetime.datetime.now()
+            _cpu_prev["time"] = now
             _cpu_prev["idle"] = idle
             _cpu_prev["total"] = total
     else:
-        _cpu_prev["time"] = datetime.datetime.now()
+        _cpu_prev["time"] = now
         _cpu_prev["idle"] = idle
         _cpu_prev["total"] = total
     return round(_cpu_prev["percent"], 1)
@@ -175,11 +177,11 @@ _net_prev = {"time": None, "sent": 0, "recv": 0}
 
 def get_network():
     io = psutil.net_io_counters()
-    now = datetime.datetime.now()
+    now = time.monotonic()
     sent_rate = recv_rate = 0.0
     global _net_prev
-    if _net_prev["time"]:
-        dt = (now - _net_prev["time"]).total_seconds()
+    if _net_prev["time"] is not None:
+        dt = now - _net_prev["time"]
         if dt > 0:
             sent_rate = max(0.0, (io.bytes_sent - _net_prev["sent"]) / dt / 1024)
             recv_rate = max(0.0, (io.bytes_recv - _net_prev["recv"]) / dt / 1024)

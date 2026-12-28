@@ -63,7 +63,7 @@ def check_firewall():
             ok, out = _run(args)
             if ok:
                 low = out.lower()
-                if active_kw in low and "inactive" not in low:
+                if active_kw in low:
                     return _item("防火墙状态", "ok", f"{tool} 已启用: {out.strip().splitlines()[0][:80]}")
                 return _item("防火墙状态", "risk", f"{tool} 未启用（{out.strip().splitlines()[0][:60]}）",
                              f"建议启用防火墙: sudo ufw enable / systemctl start firewalld")
@@ -134,10 +134,10 @@ def check_listening_ports():
             exposed.append(f"{port}({pname})")
             if port in _RISKY_PORTS:
                 risky.append(f"{port} - {_RISKY_PORTS[port]}")
-    detail = f"共 {len(seen)} 个监听端口，其中 {len(exposed)} 个绑定全部接口: {', '.join(exposed[:12])}"
+    detail = f"共 {len(seen)} 个监听端口，其中 {len(exposed)} 个对外网开放: {', '.join(exposed[:12])}"
     if risky:
         return _item("端口暴露", "risk", detail + f"；高风险端口: {'; '.join(risky[:5])}",
-                     "监听全部接口的高风险服务建议加防火墙规则限制来源 IP 或绑定 127.0.0.1")
+                     "对公网开放的高风险服务建议加防火墙规则限制来源 IP 或绑定 127.0.0.1")
     if exposed:
         return _item("端口暴露", "warn", detail, "确认这些服务均需要对外提供，否则建议绑定 127.0.0.1")
     return _item("端口暴露", "ok", f"共 {len(seen)} 个监听端口，无 0.0.0.0 全网暴露")

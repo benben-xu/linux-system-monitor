@@ -7,14 +7,15 @@ const API = {
   processes: "/api/processes",
   security: "/api/security",
   compare: "/api/compare",
+  alerts: "/api/alerts",
 };
-const MAX_POINTS = 60;               // 历史曲线保留 60 个采样点（约 2 分钟）
+const MAX_POINTS = 60;               // 保留 60 份不同的后台采样
 const POLL_MS = 2000;
 
 /* ---------------- Chart.js 全局配置（像素档案主题） ---------------- */
 Chart.defaults.color = "#696d5e";
 Chart.defaults.borderColor = "#55594d";
-Chart.defaults.font.family = '"Microsoft YaHei",sans-serif';
+Chart.defaults.font.family = '"ArchivePixel","Microsoft YaHei",sans-serif';
 Chart.defaults.plugins.legend.labels.boxWidth = 14;
 const baseOpts = (yTitle, max) => ({
   responsive: true,
@@ -44,10 +45,17 @@ const state = {
   charts: {},
 };
 
-const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (char) =>
-  ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[char]));
 const $ = (sel) => document.querySelector(sel);
-const fmtTime = (t) => t || new Date().toTimeString().slice(0, 8);
+const formatDate = (value) => value ? new Date(value).toLocaleString("zh-CN", { hour12: false }) : "暂无采样";
+const htmlEscapes = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => htmlEscapes[char]);
+
+async function getData(url) {
+  const response = await fetch(url, { cache: "no-store" });
+  const { code, data, msg } = await response.json();
+  if (!response.ok || code !== 0 || !data) throw new Error(msg || "数据请求失败");
+  return data;
+}
 
 /* ================= Tab 切换 ================= */
 document.querySelectorAll(".tab").forEach((btn) => {
@@ -64,12 +72,13 @@ function onTabShow(tab) {
   if (tab === "compare" && !shownOnce.compare) { shownOnce.compare = true; loadCompare(); }
   if (tab === "security" && !shownOnce.security) { shownOnce.security = true; loadSecurity(); }
   if (tab === "processes") loadProcesses();
+  if (tab === "alerts") loadAlerts();
 }
 
 /* URL hash 深链接：/#compare、/#security、/#processes 可直接打开对应页签 */
 function activateFromHash() {
   const target = (location.hash || "").replace("#", "");
-  const btn = document.querySelector(`.tab[data-tab="${CSS.escape(target)}"]`);
+  const btn = [...document.querySelectorAll(".tab")].find((item) => item.dataset.tab === target);
   if (btn) btn.click();
 }
 window.addEventListener("hashchange", activateFromHash);
@@ -77,8 +86,7 @@ window.addEventListener("hashchange", activateFromHash);
 /* ================= 系统信息（一次） ================= */
 async function loadSystem() {
   try {
-    const r = await fetch(API.system);
-    const { data } = await r.json();
+    const data = await getData(API.system);
     state.sys = data;
     const badges = [
       ["主机", data.hostname],
@@ -90,11 +98,11 @@ async function loadSystem() {
       ["已运行", data.uptime],
     ];
     $("#sysBadges").innerHTML = badges
-      .map(([k, v]) => `<span class="badge">${k}: <b>${esc(v)}</b></span>`)
+      .map(([k, v]) => `<span class="badge">${escapeHtml(k)}: <b>${escapeHtml(v)}</b></span>`)
       .join("");
     $("#footPlatform").textContent = `当前平台: ${data.platform} / Python ${data.python}`;
   } catch (e) {
-    $("#sysBadges").innerHTML = `<span class="badge" style="color:#9c5446">后端连接失败: ${esc(e)}</span>`;
+    $("#sysBadges").innerHTML = `<span class="badge" style="color:#9c5446">后端连接失败: ${escapeHtml(e.message)}</span>`;
   }
 }
 
@@ -159,14 +167,20 @@ function initCharts() {
 
 function push(arr, v) { arr.push(v); if (arr.length > MAX_POINTS) arr.shift(); }
 
+let latestSample = "";
 async function pollMetrics() {
   let d;
+  const status = $("#metricsStatus");
   try {
-    const r = await fetch(API.metrics);
-    d = (await r.json()).data;
-  } catch { return; }
-
-  const t = fmtTime(d.cpu.time);
+    d = await getData(API.metrics);
+  } catch (error) {
+    status.textContent = `监控数据暂不可用 · ${error.message}`;
+    return;
+  }
+  status.textContent = `${d.sample_failed ? "采集异常 · 最后有效采样" : "后台采样"} · ${formatDate(d.sampled_at)}`;
+  if (latestSample === d.sampled_at) return;
+  latestSample = d.sampled_at;
+  const t = new Date(d.sampled_at).toLocaleTimeString("zh-CN", { hour12: false });
   // ---- CPU ----
   push(state.cpu.labels, t);
   push(state.cpu.total, d.cpu.percent);
@@ -226,20 +240,29 @@ function setKpi(sel, text, percent) {
 }
 
 /* ================= 进程分析 ================= */
+let processesLoading = false;
 async function loadProcesses() {
+  if (processesLoading) return;
+  processesLoading = true;
+  const sort = state.procSort;
   let d;
   try {
-    const r = await fetch(`${API.processes}?sort=${state.procSort}&limit=15`);
-    d = (await r.json()).data;
-  } catch { return; }
+    d = await getData(`${API.processes}?sort=${sort}&limit=15`);
+  } catch (error) {
+    $("#procTotal").textContent = error.message;
+    return;
+  } finally {
+    processesLoading = false;
+  }
+  if (sort !== state.procSort) return;
   $("#procTotal").textContent = `系统共 ${d.total} 个进程`;
   const tb = $("#procTable tbody");
   tb.innerHTML = d.list.map((p) => `
     <tr>
-      <td class="num">${p.pid}</td><td>${esc(p.name)}</td><td>${esc(p.user)}</td>
+      <td class="num">${p.pid}</td><td>${escapeHtml(p.name)}</td><td>${escapeHtml(p.user)}</td>
       <td class="num" style="color:${p.cpu > 50 ? "#9c5446" : p.cpu > 20 ? "#b69257" : "#58754e"}">${p.cpu}</td>
       <td class="num">${p.mem}</td>
-      <td><span class="tag ${p.status === "running" ? "ok" : "info"}">${esc(p.status)}</span></td>
+      <td><span class="tag ${p.status === "running" ? "ok" : "info"}">${escapeHtml(p.status)}</span></td>
     </tr>`).join("");
 
   const names = d.list.map((p) => `${p.name}(${p.pid})`).reverse();
@@ -265,11 +288,10 @@ async function loadCompare() {
   const btn = $("#btnCompare");
   btn.disabled = true; btn.textContent = "采样中（约 3 秒）...";
   try {
-    const r = await fetch(API.compare);
-    const { data } = await r.json();
+    const data = await getData(API.compare);
     renderCompare(data);
   } catch (e) {
-    $("#cmpAvail").innerHTML = `<span style="color:#9c5446">对比采样失败: ${esc(e)}</span>`;
+    $("#cmpAvail").innerHTML = `<span style="color:#9c5446">对比采样失败: ${escapeHtml(e.message)}</span>`;
   }
   btn.disabled = false; btn.textContent = "立即采样对比";
 }
@@ -279,11 +301,11 @@ function renderCompare(d) {
   const tagOf = (ok) => ok ? '<span class="tag ok">可用</span>' : '<span class="tag risk">不可用</span>';
   const isLinux = d.platform === "Linux";
   $("#cmpAvail").innerHTML =
-    `当前平台 <b>${esc(d.platform)}</b> ｜ psutil ${tagOf(true)}　` +
+    `当前平台 <b>${escapeHtml(d.platform)}</b> ｜ psutil ${tagOf(true)}　` +
     (isLinux
       ? `vmstat ${tagOf(av.vmstat)}　iostat ${tagOf(av.iostat)}`
       : `vmstat/iostat ${tagOf(false)}（Linux 专属）　typeperf ${tagOf(av.typeperf)}（Windows 替代方案）`) +
-    (av.hints || []).map((h) => `<div class="hint" style="margin-top:6px">💡 ${esc(h)}</div>`).join("");
+    (av.hints || []).map((h) => `<div class="hint" style="margin-top:6px">💡 ${escapeHtml(h)}</div>`).join("");
 
   // ---- 对比柱状图 ----
   const c = state.charts.compare;
@@ -294,7 +316,7 @@ function renderCompare(d) {
       labels: d.charts.labels,
       datasets: [
         { label: "监控工具 (vmstat/iostat/typeperf)", data: d.charts.tool, backgroundColor: "#466a87", borderRadius: 0 },
-        { label: "psutil", data: d.charts.psutil.map((v) => (v < 0 ? null : v)), backgroundColor: "#fb8b35", borderRadius: 0 },
+        { label: "psutil", data: d.charts.psutil, backgroundColor: "#fb8b35", borderRadius: 0 },
       ],
     },
     options: { responsive: true, animation: false, scales: { y: { title: { display: true, text: "%" } } } },
@@ -303,11 +325,11 @@ function renderCompare(d) {
   // ---- 表格 ----
   $("#cmpTable tbody").innerHTML = d.pairs.map((p) => `
     <tr>
-      <td>${esc(p.item)}</td>
-      <td class="num">${p.tool} ${p.unit}</td>
-      <td class="num">${p.psutil < 0 ? "—" : p.psutil + " " + p.unit}</td>
-      <td class="num">${p.psutil < 0 ? "—" : p.diff}</td>
-      <td class="hint" style="max-width:260px">${esc(p.note)}</td>
+      <td>${escapeHtml(p.item)}</td>
+      <td class="num">${p.tool} ${escapeHtml(p.unit)}</td>
+      <td class="num">${p.psutil == null ? "—" : p.psutil + " " + escapeHtml(p.unit)}</td>
+      <td class="num">${p.psutil == null ? "—" : p.diff}</td>
+      <td class="hint" style="max-width:260px">${escapeHtml(p.note)}</td>
     </tr>`).join("");
 
   // ---- 原始数据 ----
@@ -335,7 +357,7 @@ function renderCompare(d) {
   }
 
   // ---- 结论 ----
-  $("#cmpAnalysis").innerHTML = d.analysis.filter(Boolean).map((a) => `<li>${esc(a)}</li>`).join("");
+  $("#cmpAnalysis").innerHTML = d.analysis.filter(Boolean).map((a) => `<li>${escapeHtml(a)}</li>`).join("");
 }
 $("#btnCompare").addEventListener("click", loadCompare);
 
@@ -343,10 +365,9 @@ $("#btnCompare").addEventListener("click", loadCompare);
 async function loadSecurity() {
   let d;
   try {
-    const r = await fetch(API.security);
-    d = (await r.json()).data;
+    d = await getData(API.security);
   } catch (e) {
-    $("#secList").innerHTML = `<div class="sec-item"><span class="tag risk">失败</span><div>${esc(e)}</div></div>`;
+    $("#secList").innerHTML = `<div class="sec-item"><span class="tag risk">失败</span><div>${escapeHtml(e.message)}</div></div>`;
     return;
   }
   // 评分环
@@ -368,15 +389,86 @@ async function loadSecurity() {
   const lvName = { ok: "通过", warn: "警告", risk: "风险", info: "提示" };
   $("#secList").innerHTML = d.checks.map((c) => `
     <div class="sec-item">
-      <span class="tag ${esc(c.level)}">${lvName[c.level]}</span>
+      <span class="tag ${Object.hasOwn(lvName, c.level) ? c.level : "info"}">${lvName[c.level] || "未知"}</span>
       <div>
-        <div class="name">${esc(c.name)}</div>
-        <div class="detail">${esc(c.detail)}</div>
-        ${c.suggestion ? `<div class="sugg">💡 ${esc(c.suggestion)}</div>` : ""}
+        <div class="name">${escapeHtml(c.name)}</div>
+        <div class="detail">${escapeHtml(c.detail)}</div>
+        ${c.suggestion ? `<div class="sugg">💡 ${escapeHtml(c.suggestion)}</div>` : ""}
       </div>
     </div>`).join("");
 }
 $("#btnSec").addEventListener("click", loadSecurity);
+
+/* ================= 告警中心 ================= */
+const metricNames = { cpu: "CPU", memory: "内存", disk: "磁盘" };
+const mailLabels = {
+  pending: "等待处理", preparing: "正在准备", sending: "正在发送",
+  accepted: "SMTP 已接受", failed: "发送失败", uncertain: "结果待确认", unconfigured: "SMTP 未配置",
+};
+const aiLabels = {
+  pending: "等待分析", ready: "已生成", partial: "部分结果", failed: "分析失败",
+  timeout: "分析超时", unconfigured: "模型未配置", unavailable: "模型暂不可用",
+};
+let alertsLoading = false;
+
+function element(tag, content) {
+  const node = document.createElement(tag);
+  node.textContent = content;
+  return node;
+}
+
+function stateText(snapshot) {
+  if (!snapshot) return "暂无采样";
+  const headline = `${formatDate(snapshot.sampled_at)} · CPU ${snapshot.cpu_percent}% · 内存 ${snapshot.memory_percent}% · Swap ${snapshot.swap_percent}%`;
+  return [headline, ...snapshot.disks.map((disk) =>
+    `${disk.mount} · 磁盘 ${disk.percent}% · 剩余 ${disk.free_gib} GiB`)].join("\n");
+}
+
+function alertRow(event, openIds) {
+  const row = document.createElement("details");
+  row.className = "alert-record";
+  row.dataset.eventId = event.id;
+  row.open = openIds.has(String(event.id));
+  row.append(element("summary",
+    `#${event.id} · ${metricNames[event.metric]} ${event.resource} · ${event.trigger_value}% · ${event.recovered_at ? "已恢复" : "进行中"} · ${mailLabels[event.mail_status]}`));
+  row.append(element("p",
+    `触发 ${formatDate(event.triggered_at)} · 阈值 ${event.threshold}% · 持续条件 ${event.duration_seconds} 秒`));
+  if (event.recovered_at) {
+    row.append(element("p", `恢复 ${formatDate(event.recovered_at)} · ${event.recovered_value}%`
+      + (event.recovery_mail_status ? ` · ${mailLabels[event.recovery_mail_status]}` : "")));
+  }
+  if (event.mail_reason) row.append(element("p", event.mail_reason));
+  row.append(element("h4", "触发时系统状态"), element("p", stateText(event.trigger_snapshot)));
+  row.append(element("h4", "发信前系统状态"), element("p", stateText(event.mail_snapshot)));
+  row.append(element("h4", `DeepSeek · ${aiLabels[event.ai_status] || "待处理"}`));
+  if (event.ai_text) row.append(element("p", event.ai_text));
+  return row;
+}
+
+async function loadAlerts() {
+  if (alertsLoading) return;
+  alertsLoading = true;
+  try {
+    const data = await getData(API.alerts);
+    $("#alertStatus").textContent = `${data.sample_failed ? "采集异常" : "后台采集"} · 每 ${data.sample_seconds} 秒 · ${formatDate(data.sampled_at)}`;
+    $("#alertChannels").replaceChildren(
+      element("span", `DeepSeek ${data.ai_configured ? "已配置" : "未配置"} · 等待上限 ${data.ai_wait_seconds} 秒`),
+      element("span", `SMTP ${data.smtp_configured ? "已配置" : "未配置"}`),
+      element("span", `恢复邮件 ${data.recovery_mail ? "已开启" : "已关闭"}`)
+    );
+    $("#alertRules").replaceChildren(...Object.entries(data.rules).map(([key, rule]) =>
+      element("li", `${metricNames[key]} ≥ ${rule.high}% 持续 ${rule.high_for} 秒触发，≤ ${rule.low}% 持续 ${rule.low_for} 秒恢复`)));
+    const alerts = $("#alertEvents");
+    const openIds = new Set([...alerts.querySelectorAll("details[open]")].map((node) => node.dataset.eventId));
+    alerts.replaceChildren(...data.events.map((event) => alertRow(event, openIds)));
+    $("#alertEmpty").textContent = data.events.length ? "" : "暂无告警事件";
+  } catch (error) {
+    $("#alertStatus").textContent = `告警数据暂不可用 · ${error.message}`;
+  } finally {
+    alertsLoading = false;
+  }
+}
+$("#btnAlertRefresh").addEventListener("click", loadAlerts);
 
 /* ================= 时钟与启动 ================= */
 setInterval(() => {
@@ -386,10 +478,19 @@ setInterval(() => {
 (function init() {
   loadSystem();
   initCharts();
-  pollMetrics();
-  setInterval(pollMetrics, POLL_MS);
+  async function refreshDashboard() {
+    try {
+      await pollMetrics();
+    } finally {
+      setTimeout(refreshDashboard, POLL_MS);
+    }
+  }
+  refreshDashboard();
   setInterval(() => {
     if ($("#processes").classList.contains("active")) loadProcesses();
   }, 3000);
+  setInterval(() => {
+    if ($("#alerts").classList.contains("active")) loadAlerts();
+  }, 5000);
   activateFromHash();
 })();

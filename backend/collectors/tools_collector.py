@@ -3,8 +3,9 @@
 
 Linux:  解析 vmstat、iostat(-x) 输出，与 psutil 快照逐项对比并生成分析结论。
 Windows: 这两个工具不可用，改用系统自带 typeperf 采集 CPU 计数器与 psutil 对比，
-        保证对比要求的"对比分析"在两个平台上均可演示。
+        保证作业要求的"对比分析"在两个平台上均可演示。
 """
+import os
 import re
 import shutil
 import subprocess
@@ -17,7 +18,8 @@ IS_LINUX = platform.system() == "Linux"
 def _run(cmd, timeout=15):
     """执行外部命令，返回 (ok, stdout, stderr)"""
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, errors="ignore")
+        env = dict(os.environ, LC_ALL="C", S_COLORS="never") if IS_LINUX else None
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, errors="ignore", env=env)
         return r.returncode == 0, r.stdout or "", r.stderr or ""
     except FileNotFoundError:
         return False, "", f"命令不存在: {cmd[0]}"
@@ -73,43 +75,36 @@ def sample_vmstat():
 
 def sample_iostat():
     """iostat -x 1 2：取第二轮（实时）数据中负载最高的前 5 块磁盘"""
-    ok, out, err = _run(["iostat", "-x", "1", "2"])
+    ok, out, err = _run(["iostat", "-k", "-x", "1", "2"])
     if not ok:
         return {"available": False, "error": err or "iostat 不可用", "devices": []}
     lines = out.splitlines()
-    # 找到第二个 avg-cpu 段之后的 device 段（第二轮 = 实时值）
-    idx = [i for i, l in enumerate(lines) if l.strip().startswith("avg-cpu")]
+    sections = [i for i, line in enumerate(lines) if line.strip().startswith("avg-cpu")]
+    fields = {"r_s": "r/s", "w_s": "w/s", "rkB_s": "rkb/s", "wkB_s": "wkb/s", "util": "%util"}
+    columns = None
     devices = []
-    if len(idx) >= 2:
-        start = idx[1]
-        in_dev = False
-        for line in lines[start:]:
-            if line.strip().startswith("Device"):
-                in_dev = True
-                continue
-            if in_dev:
-                parts = line.split()
-                if len(parts) >= 12 and not line.strip().startswith(("avg-cpu", "Device")):
-                    try:
-                        devices.append({
-                            "device": parts[0],
-                            "r_s": _f(parts[3]), "w_s": _f(parts[4]),
-                            "rkB_s": _f(parts[5]), "wkB_s": _f(parts[6]),
-                            "util": _f(parts[-1]),
-                        })
-                    except (ValueError, IndexError):
-                        break
-                elif in_dev and not parts:
+    if len(sections) >= 2:
+        for line in lines[sections[-1]:]:
+            row = line.split()
+            if row and row[0].rstrip(":").lower() == "device":
+                columns = {header.lower(): index for index, header in enumerate(row)}
+                if not set(fields.values()).issubset(columns):
                     break
-    devices.sort(key=lambda d: d["util"], reverse=True)
+                continue
+            if columns is None:
+                continue
+            if not row:
+                break
+            try:
+                device = {key: float(row[columns[name]]) for key, name in fields.items()}
+            except (ValueError, IndexError):
+                continue
+            devices.append({"device": row[0], **device})
+
+    if not devices:
+        return {"available": False, "error": "未解析到实时磁盘数据", "devices": []}
+    devices.sort(key=lambda item: item["util"], reverse=True)
     return {"available": True, "error": "", "devices": devices[:5]}
-
-
-def _f(s):
-    try:
-        return float(s)
-    except ValueError:
-        return 0.0
 
 
 # ------------------------------------------------------- psutil 对照快照 ----
@@ -156,6 +151,9 @@ def sample_typeperf():
 # ------------------------------------------------------------ 对比与分析 ----
 
 def _cmp(name, tool_val, psutil_val, unit, note=""):
+    if psutil_val is None:
+        return {"item": name, "tool": round(tool_val, 1), "psutil": None,
+                "diff": None, "diff_pct": None, "unit": unit, "note": note}
     diff = round(abs(tool_val - psutil_val), 1)
     pct = round(diff / psutil_val * 100, 1) if psutil_val else 0.0
     return {"item": name, "tool": round(tool_val, 1), "psutil": round(psutil_val, 1),
@@ -201,9 +199,9 @@ def compare():
         if io["available"] and io["devices"]:
             d = io["devices"][0]
             total_mb = round((d["rkB_s"] + d["wkB_s"]) / 1024, 2)
-            pairs.append(_cmp(f"磁盘吞吐({d['device']})", total_mb, 0, "MB/s",
+            pairs.append(_cmp(f"磁盘吞吐({d['device']})", total_mb, None, "MB/s",
                               "iostat rkB/s+wkB/s；psutil 累计值口径不同，见说明"))
-            pairs.append(_cmp(f"磁盘利用率({d['device']})", d["util"], -1, "%",
+            pairs.append(_cmp(f"磁盘利用率({d['device']})", d["util"], None, "%",
                               "iostat %util；psutil 无对应指标，以其 busy_time 趋势替代"))
             analysis.append(
                 f"磁盘 {d['device']} 利用率 {d['util']:.1f}%，读 {d['rkB_s']:.1f} KB/s、写 {d['wkB_s']:.1f} KB/s。"
@@ -211,7 +209,7 @@ def compare():
                 "两者口径不同：iostat 适合定位某块盘的瞬时瓶颈，psutil 适合跨平台采集与长期趋势统计。")
             charts["labels"].append(f"磁盘util%({d['device']})")
             charts["tool"].append(d["util"])
-            charts["psutil"].append(-1)
+            charts["psutil"].append(None)
         else:
             analysis.append("iostat 不可用: " + io.get("error", ""))
         analysis.append(_cpu_gap_analysis(pairs))

@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>系统监控平台 | System Monitor</title>
-<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/style.css?v=2">
 <script src="lib/chart.umd.min.js"></script>
 </head>
 <body>
@@ -22,11 +22,13 @@
   <button class="tab" data-tab="processes">⚙️ 进程分析</button>
   <button class="tab" data-tab="compare">🔬 对比分析</button>
   <button class="tab" data-tab="security">🛡️ 安全检测</button>
+  <button class="tab" data-tab="alerts">✉ 告警中心</button>
   <span class="clock" id="clock"></span>
 </nav>
 
 <!-- ================= 实时监控 ================= -->
 <section id="dashboard" class="panel active">
+  <p class="hint monitor-status" id="metricsStatus" role="status">正在获取后台采样…</p>
   <div class="grid4">
     <div class="card kpi" id="kpiCpu"><div class="kpi-label">CPU 使用率</div><div class="kpi-value">--%</div><div class="bar"><i></i></div></div>
     <div class="card kpi" id="kpiMem"><div class="kpi-label">内存使用率</div><div class="kpi-value">--%</div><div class="bar"><i></i></div></div>
@@ -35,7 +37,7 @@
   </div>
 
   <div class="grid2">
-    <div class="card"><h3>CPU 使用率趋势（总 &amp; 各核心）</h3><canvas id="chartCpu"></canvas></div>
+    <div class="card"><h3>CPU 使用率趋势（总与最忙核心）</h3><canvas id="chartCpu"></canvas></div>
     <div class="card"><h3>内存 / Swap 使用趋势</h3><canvas id="chartMem"></canvas></div>
     <div class="card"><h3>网络速率（KB/s）</h3><canvas id="chartNet"></canvas></div>
     <div class="card">
@@ -122,10 +124,27 @@
   </div>
 </section>
 
+<section id="alerts" class="panel">
+  <div class="card">
+    <div class="toolbar">
+      <h3>邮件告警</h3>
+      <button type="button" class="btn" id="btnAlertRefresh">刷新</button>
+    </div>
+    <p id="alertStatus" class="hint" role="status">正在读取告警状态…</p>
+    <div class="alert-channels" id="alertChannels"></div>
+    <ul class="alert-rules" id="alertRules"></ul>
+  </div>
+  <div class="card">
+    <h3>最近告警</h3>
+    <p id="alertEmpty" class="hint"></p>
+    <div id="alertEvents"></div>
+  </div>
+</section>
+
 <footer>
-  系统监控平台 · Python (Flask + psutil) + vmstat/iostat · 支持 Windows 与 Linux · <span id="footPlatform"></span>
+  系统监控课程设计 · Python (Flask + psutil) + vmstat/iostat · 支持 Windows 与 Linux · <span id="footPlatform"></span>
 </footer>
 
-<script src="js/app.js?v=1.1"></script>
+<script src="js/app.js?v=2"></script>
 </body>
 </html>
