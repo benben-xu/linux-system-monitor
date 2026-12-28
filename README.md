@@ -12,6 +12,12 @@ An AI-assisted educational project for local system monitoring, built with Flask
 - Optional OpenAI-compatible model analysis (including self-hosted DeepSeek-compatible endpoints). If unavailable, the alert uses measured system data instead.
 - Optional TLS SMTP; alert email includes trigger-time and most recent sampled status. Alert center is read-only.
 
+## AI-assisted deployment / AI 辅助部署
+
+Using Codex, Claude Code, or another coding agent? Ask it to **deploy and verify this project according to [AGENTS.md](AGENTS.md)**. The guide covers Windows/Linux/macOS installation, smoke tests, optional private AI/SMTP configuration, and safe local-only operation.
+
+使用 AI 编程助手时，可直接输入：“请读取 AGENTS.md，部署并验证此项目，不要修改其他系统服务。”
+
 ## Run locally
 
 Python 3.10+ and Node.js/npm are required. Optional Linux comparison tools: procps and sysstat.
